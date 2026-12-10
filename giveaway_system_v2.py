@@ -658,7 +658,7 @@ class Manager:
         @app_commands.default_permissions(manage_guild=True)
         async def premium_add(i:discord.Interaction,message_id:str,member:discord.Member):
             if not i.guild or not isinstance(i.user,discord.Member) or not i.user.guild_permissions.manage_guild:
-                return await i.followup.send("You need Manage Server permission.",ephemeral=True)
+                return await i.response.send_message("You need Manage Server permission.",ephemeral=True)
             if i.user.id != PREMIUM_OWNER_ID:
                 return await i.response.send_message("Only the authorized owner can add Premium participants.",ephemeral=True)
             if member.bot:
@@ -668,17 +668,17 @@ class Manager:
             await i.response.defer(ephemeral=True,thinking=True)
             row=get(int(message_id))
             if not row or row["guild_id"] != i.guild.id:
-                return await i.response.send_message("Giveaway not found in this server.",ephemeral=True)
+                return await i.followup.send("Giveaway not found in this server.",ephemeral=True)
             if row["status"] != "active" or row["ends_at"] <= time.time():
-                return await i.response.send_message("Premium members can only be added to an active giveaway.",ephemeral=True)
+                return await i.followup.send("Premium members can only be added to an active giveaway.",ephemeral=True)
             conf=cfg(row)
             selected=[int(uid) for uid in conf.get("premium_user_ids", [])]
             if not selected and conf.get("premium_user_id"):
                 selected=[int(conf["premium_user_id"])]
             if member.id in selected:
-                return await i.response.send_message("That member is already selected for this Premium First Draw.",ephemeral=True)
+                return await i.followup.send("That member is already selected for this Premium First Draw.",ephemeral=True)
             if len(selected) >= int(row["winner_count"]):
-                return await i.response.send_message(
+                return await i.followup.send(
                     f"This giveaway has {row['winner_count']} winner slot(s), and all are already reserved for Premium members.",
                     ephemeral=True,
                 )
