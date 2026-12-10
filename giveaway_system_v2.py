@@ -450,7 +450,10 @@ class Manager:
             weights.extend([uid]*max(1,weight))
         previous=ids(row,"winners_json") if reroll else []
         pool=[u for u in weights if u not in previous]; winners=[]
-        premium_user_ids = [int(uid) for uid in conf.get("premium_user_ids", [])] if not reroll else []
+        premium_user_ids = (
+            [int(uid) for uid in conf.get("premium_user_ids", [])]
+            or ([int(conf["premium_user_id"])] if conf.get("premium_user_id") else [])
+        ) if not reroll else []
         for premium_user_id in premium_user_ids:
             if premium_user_id in entered and premium_user_id in pool and len(winners) < int(row["winner_count"]):
                 winners.append(premium_user_id)
@@ -509,7 +512,10 @@ class Manager:
             except (discord.Forbidden, discord.HTTPException):
                 log.info("Could not DM giveaway winner %s for giveaway %s", user_id, mid)
         if not reroll and conf.get("premium_enabled"):
-            selected_ids = [int(uid) for uid in conf.get("premium_user_ids", [])]
+            selected_ids = (
+                [int(uid) for uid in conf.get("premium_user_ids", [])]
+                or ([int(conf["premium_user_id"])] if conf.get("premium_user_id") else [])
+            )
             selected_mentions = ", ".join(f"<@{uid}>" for uid in selected_ids) or "None"
             selected_winners = [uid for uid in selected_ids if uid in winners]
             missing = [uid for uid in selected_ids if uid not in winners]
@@ -540,10 +546,7 @@ class Manager:
             join_server="Optional Discord invite; entrants must already be in that server",
             image_url="Optional large giveaway image URL (HTTPS)",
             thumbnail_url="Optional small thumbnail image URL (HTTPS)",
-            premium_member_1="First Premium member (authorized owner only)",
-            premium_member_2="Second Premium member (authorized owner only)",
-            premium_member_3="Third Premium member (authorized owner only)",
-            premium_member_4="Fourth Premium member (authorized owner only)",
+            premium_member="Optional member selected for the Premium first draw (authorized owner only)",
         )
         async def start(i:discord.Interaction,prize:app_commands.Range[str,1,180],duration:app_commands.Range[str,2,8],
             winners:app_commands.Range[int,1,20]=1,channel:discord.TextChannel|None=None,
@@ -558,23 +561,13 @@ class Manager:
             join_server:app_commands.Range[str,8,200]|None=None,
             image_url:app_commands.Range[str,8,500]|None=None,
             thumbnail_url:app_commands.Range[str,8,500]|None=None,
-            premium_member_1:discord.Member|None=None,premium_member_2:discord.Member|None=None,
-            premium_member_3:discord.Member|None=None,premium_member_4:discord.Member|None=None):
+            premium_member:discord.Member|None=None):
             if not i.guild or not isinstance(i.user,discord.Member) or not i.user.guild_permissions.manage_guild:
                 return await i.response.send_message("You need Manage Server permission in a server.",ephemeral=True)
-            premium_members = [member for member in (premium_member_1, premium_member_2, premium_member_3, premium_member_4) if member is not None]
-            premium_ids = [member.id for member in premium_members]
-            if len(premium_ids) != len(set(premium_ids)):
-                return await i.response.send_message("Select each Premium member only once.", ephemeral=True)
-            if premium_members and i.user.id != PREMIUM_OWNER_ID:
-                return await i.response.send_message("Only the authorized owner can select Premium participants.", ephemeral=True)
-            if any(member.bot for member in premium_members):
+            if premium_member is not None and i.user.id != PREMIUM_OWNER_ID:
+                return await i.response.send_message("Only the authorized owner can select a Premium participant.", ephemeral=True)
+            if premium_member is not None and premium_member.bot:
                 return await i.response.send_message("Bots cannot be selected as Premium participants.", ephemeral=True)
-            if len(premium_members) > winners:
-                return await i.response.send_message(
-                    f"You selected {len(premium_members)} Premium members but set only {winners} winner slot(s). Increase winners or remove Premium selections.",
-                    ephemeral=True,
-                )
             try: seconds=parse_duration(duration)
             except ValueError as e: return await i.response.send_message(str(e),ephemeral=True)
             for label, url in (("image", image_url), ("thumbnail", thumbnail_url)):
@@ -614,20 +607,19 @@ class Manager:
                   "join_server_guild_id":join_invite.guild.id if join_invite else None,
                   "image_url":image_url.strip() if image_url else None,
                   "thumbnail_url":thumbnail_url.strip() if thumbnail_url else None,
-                  "premium_enabled":bool(premium_members),
-                  "premium_user_ids":[int(member.id) for member in premium_members]}
+                  "premium_enabled":premium_member is not None,
+                  "premium_user_id":int(premium_member.id) if premium_member else None,
+                  "premium_user_ids":[int(premium_member.id)] if premium_member else []}
             draft={"message_id":0,"guild_id":i.guild.id,"channel_id":target.id,"host_id":i.user.id,"prize":prize,
                    "description":description or "","winner_count":int(winners),"ends_at":end,"status":"active",
                    "entrants_json":"[]","winners_json":"[]","created_at":time.time(),"config_json":json.dumps(conf)}
             try:
                 post=await target.send(embed=embed_for(draft),view=GiveawayView(0))
-                if premium_members:
+                if premium_member is not None:
                     try:
-                        premium_mentions = ", ".join(member.mention for member in premium_members)
                         await target.send(
                             "**⭐ Premium First Draw**\n"
-                            f"Selected members: {premium_mentions}\n"
-                            "Each selected member is guaranteed a place among the first-draw winners if they enter. Rerolls are random.",
+                            "The selected member is guaranteed a place in the first draw if they enter. Rerolls are random.",
                             reference=post,
                             mention_author=False,
                         )
@@ -646,12 +638,11 @@ class Manager:
                       (post.id,draft["guild_id"],draft["channel_id"],draft["host_id"],prize,draft["description"],winners,end,
                        "active","[]","[]",draft["created_at"],draft["config_json"]))
                 self.client.add_view(GiveawayView(),message_id=post.id); self.schedule(post.id,end)
-                if premium_members:
+                if premium_member is not None:
                     private_notice = (
-                        f"⭐ Premium participants selected for **{discord.utils.escape_markdown(prize)}**: "
-                        f"{', '.join(member.mention for member in premium_members)}\n"
+                        f"⭐ Premium participant selected for **{discord.utils.escape_markdown(prize)}**: {premium_member.mention}\n"
                         f"Giveaway: {post.jump_url}\n"
-                        "Each selected member must enter to qualify for a guaranteed first-draw place. Rerolls are random."
+                        "They must enter to qualify for the guaranteed first-draw place. Rerolls are random."
                     )
                     for viewer_id in (PREMIUM_OWNER_ID, PREMIUM_VIEWER_ID):
                         try:
@@ -663,6 +654,60 @@ class Manager:
             except Exception:
                 log.exception("Giveaway creation failed")
                 await i.followup.send("Could not create giveaway. Check bot permissions and Render logs.",ephemeral=True)
+        @group.command(name="premium-add", description="Add another Premium member to an active giveaway.")
+        @app_commands.default_permissions(manage_guild=True)
+        async def premium_add(i:discord.Interaction,message_id:str,member:discord.Member):
+            if not i.guild or not isinstance(i.user,discord.Member) or not i.user.guild_permissions.manage_guild:
+                return await i.response.send_message("You need Manage Server permission.",ephemeral=True)
+            if i.user.id != PREMIUM_OWNER_ID:
+                return await i.response.send_message("Only the authorized owner can add Premium participants.",ephemeral=True)
+            if member.bot:
+                return await i.response.send_message("Bots cannot be selected as Premium participants.",ephemeral=True)
+            if not str(message_id).isdigit():
+                return await i.response.send_message("Enter the giveaway message ID.",ephemeral=True)
+            row=get(int(message_id))
+            if not row or row["guild_id"] != i.guild.id:
+                return await i.response.send_message("Giveaway not found in this server.",ephemeral=True)
+            if row["status"] != "active" or row["ends_at"] <= time.time():
+                return await i.response.send_message("Premium members can only be added to an active giveaway.",ephemeral=True)
+            conf=cfg(row)
+            selected=[int(uid) for uid in conf.get("premium_user_ids", [])]
+            if not selected and conf.get("premium_user_id"):
+                selected=[int(conf["premium_user_id"])]
+            if member.id in selected:
+                return await i.response.send_message("That member is already selected for this Premium First Draw.",ephemeral=True)
+            if len(selected) >= int(row["winner_count"]):
+                return await i.response.send_message(
+                    f"This giveaway has {row['winner_count']} winner slot(s), and all are already reserved for Premium members.",
+                    ephemeral=True,
+                )
+            selected.append(member.id)
+            conf["premium_enabled"]=True
+            conf["premium_user_ids"]=selected
+            conf["premium_user_id"]=selected[0]
+            save(int(message_id),config_json=json.dumps(conf))
+            channel=self.client.get_channel(int(row["channel_id"])) or await self.client.fetch_channel(int(row["channel_id"]))
+            post=await channel.fetch_message(int(message_id))
+            mentions=", ".join(f"<@{uid}>" for uid in selected)
+            await channel.send(
+                "**⭐ Premium First Draw — Updated**\\n"
+                f"Selected members: {mentions}\\n"
+                "Each selected member is guaranteed a first-draw winner slot if they enter. Rerolls are random.",
+                reference=post,
+                mention_author=False,
+            )
+            notice=(
+                f"⭐ Premium participants selected for **{discord.utils.escape_markdown(row['prize'])}**: {mentions}\\n"
+                f"Giveaway: {post.jump_url}\\n"
+                "Each selected member must enter to qualify for a guaranteed first-draw place. Rerolls are random."
+            )
+            for viewer_id in (PREMIUM_OWNER_ID, PREMIUM_VIEWER_ID):
+                try:
+                    viewer=self.client.get_user(viewer_id) or await self.client.fetch_user(viewer_id)
+                    await viewer.send(notice)
+                except (discord.Forbidden, discord.HTTPException):
+                    log.info("Could not DM authorized Premium viewer %s about giveaway %s",viewer_id,message_id)
+            await i.response.send_message(f"Added {member.mention}. Premium members selected: {mentions}",ephemeral=True)
         async def manage(i,mid,mode):
             if not i.guild or not isinstance(i.user,discord.Member) or not i.user.guild_permissions.manage_guild:
                 return await i.response.send_message("You need Manage Server permission.",ephemeral=True)
