@@ -658,13 +658,14 @@ class Manager:
         @app_commands.default_permissions(manage_guild=True)
         async def premium_add(i:discord.Interaction,message_id:str,member:discord.Member):
             if not i.guild or not isinstance(i.user,discord.Member) or not i.user.guild_permissions.manage_guild:
-                return await i.response.send_message("You need Manage Server permission.",ephemeral=True)
+                return await i.followup.send("You need Manage Server permission.",ephemeral=True)
             if i.user.id != PREMIUM_OWNER_ID:
                 return await i.response.send_message("Only the authorized owner can add Premium participants.",ephemeral=True)
             if member.bot:
                 return await i.response.send_message("Bots cannot be selected as Premium participants.",ephemeral=True)
             if not str(message_id).isdigit():
                 return await i.response.send_message("Enter the giveaway message ID.",ephemeral=True)
+            await i.response.defer(ephemeral=True,thinking=True)
             row=get(int(message_id))
             if not row or row["guild_id"] != i.guild.id:
                 return await i.response.send_message("Giveaway not found in this server.",ephemeral=True)
@@ -707,7 +708,7 @@ class Manager:
                     await viewer.send(notice)
                 except (discord.Forbidden, discord.HTTPException):
                     log.info("Could not DM authorized Premium viewer %s about giveaway %s",viewer_id,message_id)
-            await i.response.send_message(f"Added {member.mention}. Premium members selected: {mentions}",ephemeral=True)
+            await i.followup.send(f"Added {member.mention}. Premium members selected: {mentions}",ephemeral=True)
         async def manage(i,mid,mode):
             if not i.guild or not isinstance(i.user,discord.Member) or not i.user.guild_permissions.manage_guild:
                 return await i.response.send_message("You need Manage Server permission.",ephemeral=True)
